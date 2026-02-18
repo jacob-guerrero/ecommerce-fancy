@@ -4,7 +4,7 @@ import Footer from "components/layout/footer";
 
 export const metadata = {
   description:
-    "High-performance ecommerce store built with Next.js, Vercel, and Shopify.",
+    "Descubre la mejor ropa y accesorios colombianos. Tienda de moda con envíos rápidos a toda Colombia.",
   openGraph: {
     type: "website",
   },

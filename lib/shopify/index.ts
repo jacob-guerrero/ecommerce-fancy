@@ -5,32 +5,15 @@ import {
 } from "lib/constants";
 import { isShopifyError } from "lib/type-guards";
 import { ensureStartsWith } from "lib/utils";
-import {
-  unstable_cacheLife as cacheLife,
-  unstable_cacheTag as cacheTag,
-  revalidateTag,
-} from "next/cache";
+import { revalidateTag } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import {
   addToCartMutation,
-  createCartMutation,
   editCartItemsMutation,
   removeFromCartMutation,
 } from "./mutations/cart";
-import { getCartQuery } from "./queries/cart";
-import {
-  getCollectionProductsQuery,
-  getCollectionQuery,
-  getCollectionsQuery,
-} from "./queries/collection";
-import { getMenuQuery } from "./queries/menu";
 import { getPageQuery, getPagesQuery } from "./queries/page";
-import {
-  getProductQuery,
-  getProductRecommendationsQuery,
-  getProductsQuery,
-} from "./queries/product";
 import {
   Cart,
   Collection,
@@ -41,19 +24,10 @@ import {
   Product,
   ShopifyAddToCartOperation,
   ShopifyCart,
-  ShopifyCartOperation,
   ShopifyCollection,
-  ShopifyCollectionOperation,
-  ShopifyCollectionProductsOperation,
-  ShopifyCollectionsOperation,
-  ShopifyCreateCartOperation,
-  ShopifyMenuOperation,
   ShopifyPageOperation,
   ShopifyPagesOperation,
   ShopifyProduct,
-  ShopifyProductOperation,
-  ShopifyProductRecommendationsOperation,
-  ShopifyProductsOperation,
   ShopifyRemoveFromCartOperation,
   ShopifyUpdateCartOperation,
 } from "./types";
@@ -141,7 +115,7 @@ const reshapeCart = (cart: ShopifyCart): Cart => {
 };
 
 const reshapeCollection = (
-  collection: ShopifyCollection
+  collection: ShopifyCollection,
 ): Collection | undefined => {
   if (!collection) {
     return undefined;
@@ -183,7 +157,7 @@ const reshapeImages = (images: Connection<Image>, productTitle: string) => {
 
 const reshapeProduct = (
   product: ShopifyProduct,
-  filterHiddenProducts: boolean = true
+  filterHiddenProducts: boolean = true,
 ) => {
   if (
     !product ||
@@ -218,15 +192,21 @@ const reshapeProducts = (products: ShopifyProduct[]) => {
 };
 
 export async function createCart(): Promise<Cart> {
-  const res = await shopifyFetch<ShopifyCreateCartOperation>({
-    query: createCartMutation,
-  });
-
-  return reshapeCart(res.body.data.cartCreate.cart);
+  return {
+    id: "mock-cart-id",
+    checkoutUrl: "",
+    cost: {
+      subtotalAmount: { amount: "0", currencyCode: "COP" },
+      totalAmount: { amount: "0", currencyCode: "COP" },
+      totalTaxAmount: { amount: "0", currencyCode: "COP" },
+    },
+    lines: [],
+    totalQuantity: 0,
+  };
 }
 
 export async function addToCart(
-  lines: { merchandiseId: string; quantity: number }[]
+  lines: { merchandiseId: string; quantity: number }[],
 ): Promise<Cart> {
   const cartId = (await cookies()).get("cartId")?.value!;
   const res = await shopifyFetch<ShopifyAddToCartOperation>({
@@ -253,7 +233,7 @@ export async function removeFromCart(lineIds: string[]): Promise<Cart> {
 }
 
 export async function updateCart(
-  lines: { id: string; merchandiseId: string; quantity: number }[]
+  lines: { id: string; merchandiseId: string; quantity: number }[],
 ): Promise<Cart> {
   const cartId = (await cookies()).get("cartId")?.value!;
   const res = await shopifyFetch<ShopifyUpdateCartOperation>({
@@ -268,44 +248,20 @@ export async function updateCart(
 }
 
 export async function getCart(): Promise<Cart | undefined> {
-  "use cache: private";
-  cacheTag(TAGS.cart);
-  cacheLife("seconds");
-
-  const cartId = (await cookies()).get("cartId")?.value;
-
-  if (!cartId) {
-    return undefined;
-  }
-
-  const res = await shopifyFetch<ShopifyCartOperation>({
-    query: getCartQuery,
-    variables: { cartId },
-  });
-
-  // Old carts becomes `null` when you checkout.
-  if (!res.body.data.cart) {
-    return undefined;
-  }
-
-  return reshapeCart(res.body.data.cart);
+  return undefined;
 }
 
 export async function getCollection(
-  handle: string
+  handle: string,
 ): Promise<Collection | undefined> {
-  "use cache";
-  cacheTag(TAGS.collections);
-  cacheLife("days");
-
-  const res = await shopifyFetch<ShopifyCollectionOperation>({
-    query: getCollectionQuery,
-    variables: {
-      handle,
-    },
-  });
-
-  return reshapeCollection(res.body.data.collection);
+  return {
+    handle: handle,
+    title: handle.charAt(0).toUpperCase() + handle.slice(1),
+    description: `Productos de ${handle}`,
+    seo: { title: handle, description: handle },
+    path: `/search/${handle}`,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export async function getCollectionProducts({
@@ -317,110 +273,37 @@ export async function getCollectionProducts({
   reverse?: boolean;
   sortKey?: string;
 }): Promise<Product[]> {
-  "use cache";
-  cacheTag(TAGS.collections, TAGS.products);
-  cacheLife("days");
-
-  if (!endpoint) {
-    console.log(
-      `Skipping getCollectionProducts for '${collection}' - Shopify not configured`
-    );
-    return [];
-  }
-
-  const res = await shopifyFetch<ShopifyCollectionProductsOperation>({
-    query: getCollectionProductsQuery,
-    variables: {
-      handle: collection,
-      reverse,
-      sortKey: sortKey === "CREATED_AT" ? "CREATED" : sortKey,
-    },
-  });
-
-  if (!res.body.data.collection) {
-    console.log(`No collection found for \`${collection}\``);
-    return [];
-  }
-
-  return reshapeProducts(
-    removeEdgesAndNodes(res.body.data.collection.products)
-  );
+  return await getProducts({});
 }
 
 export async function getCollections(): Promise<Collection[]> {
-  "use cache";
-  cacheTag(TAGS.collections);
-  cacheLife("days");
-
-  if (!endpoint) {
-    console.log("Skipping getCollections - Shopify not configured");
-    return [
-      {
-        handle: "",
-        title: "All",
-        description: "All products",
-        seo: {
-          title: "All",
-          description: "All products",
-        },
-        path: "/search",
-        updatedAt: new Date().toISOString(),
-      },
-    ];
-  }
-
-  const res = await shopifyFetch<ShopifyCollectionsOperation>({
-    query: getCollectionsQuery,
-  });
-  const shopifyCollections = removeEdgesAndNodes(res.body?.data?.collections);
-  const collections = [
+  return [
     {
       handle: "",
-      title: "All",
-      description: "All products",
-      seo: {
-        title: "All",
-        description: "All products",
-      },
+      title: "Todos",
+      description: "Todos los productos",
+      seo: { title: "Todos", description: "Todos los productos" },
       path: "/search",
       updatedAt: new Date().toISOString(),
     },
-    // Filter out the `hidden` collections.
-    // Collections that start with `hidden-*` need to be hidden on the search page.
-    ...reshapeCollections(shopifyCollections).filter(
-      (collection) => !collection.handle.startsWith("hidden")
-    ),
+    {
+      handle: "calzado",
+      title: "Calzado",
+      description: "Zapatos deportivos",
+      seo: { title: "Calzado", description: "Zapatos deportivos" },
+      path: "/search/calzado",
+      updatedAt: new Date().toISOString(),
+    },
   ];
-
-  return collections;
 }
 
 export async function getMenu(handle: string): Promise<Menu[]> {
-  "use cache";
-  cacheTag(TAGS.collections);
-  cacheLife("days");
-
-  if (!endpoint) {
-    console.log(`Skipping getMenu for '${handle}' - Shopify not configured`);
-    return [];
-  }
-
-  const res = await shopifyFetch<ShopifyMenuOperation>({
-    query: getMenuQuery,
-    variables: {
-      handle,
-    },
-  });
-
-  return (
-    res.body?.data?.menu?.items.map((item: { title: string; url: string }) => ({
-      title: item.title,
-      path: item.url
-        .replace(domain, "")
-        .replace("/collections", "/search")
-        .replace("/pages", ""),
-    })) || []
-  );
+  return [
+    { title: "Inicio", path: "/" },
+    { title: "Calzado", path: "/search/calzado" },
+    { title: "Ropa Sport", path: "/search/ropa" },
+    { title: "Accesorios", path: "/search/accesorios" },
+  ];
 }
 
 export async function getPage(handle: string): Promise<Page> {
@@ -441,40 +324,14 @@ export async function getPages(): Promise<Page[]> {
 }
 
 export async function getProduct(handle: string): Promise<Product | undefined> {
-  "use cache";
-  cacheTag(TAGS.products);
-  cacheLife("days");
-
-  if (!endpoint) {
-    console.log(`Skipping getProduct for '${handle}' - Shopify not configured`);
-    return undefined;
-  }
-
-  const res = await shopifyFetch<ShopifyProductOperation>({
-    query: getProductQuery,
-    variables: {
-      handle,
-    },
-  });
-
-  return reshapeProduct(res.body.data.product, false);
+  const products = await getProducts({});
+  return products.find(p => p.handle === handle);
 }
 
 export async function getProductRecommendations(
-  productId: string
+  productId: string,
 ): Promise<Product[]> {
-  "use cache";
-  cacheTag(TAGS.products);
-  cacheLife("days");
-
-  const res = await shopifyFetch<ShopifyProductRecommendationsOperation>({
-    query: getProductRecommendationsQuery,
-    variables: {
-      productId,
-    },
-  });
-
-  return reshapeProducts(res.body.data.productRecommendations);
+  return await getProducts({});
 }
 
 export async function getProducts({
@@ -486,20 +343,153 @@ export async function getProducts({
   reverse?: boolean;
   sortKey?: string;
 }): Promise<Product[]> {
-  "use cache";
-  cacheTag(TAGS.products);
-  cacheLife("days");
-
-  const res = await shopifyFetch<ShopifyProductsOperation>({
-    query: getProductsQuery,
-    variables: {
-      query,
-      reverse,
-      sortKey,
+  return [
+  {
+    id: "1",
+    handle: "acme-geometric-circles-t-shirt",
+    availableForSale: true,
+    title: "Camiseta Geometric Circles",
+    description: "Nuestra camiseta técnica con diseño geométrico, ideal para entrenamiento.",
+    descriptionHtml: "<p>Esta camiseta de edición limitada combina arte y rendimiento. Fabricada con poliéster reciclado, ofrece una transpirabilidad superior para el clima de Pasto.</p><ul><li>60% Algodón, 40% Poliéster</li><li>Costuras reforzadas</li><li>Secado rápido</li></ul>",
+    options: [
+      { id: "opt-color", name: "Color", values: ["White", "Black"] },
+      { id: "opt-size", name: "Size", values: ["S", "M", "L", "XL"] }
+    ],
+    priceRange: {
+      maxVariantPrice: { amount: "115000", currencyCode: "COP" },
+      minVariantPrice: { amount: "115000", currencyCode: "COP" },
     },
-  });
-
-  return reshapeProducts(removeEdgesAndNodes(res.body.data.products));
+    featuredImage: {
+      url: "https://demo.vercel.store/_next/image?url=https%3A%2F%2Fcdn.shopify.com%2Fs%2Ffiles%2F1%2F0754%2F3727%2F7491%2Ffiles%2Ft-shirt-1.png&w=1080&q=75",
+      altText: "Geometric Circles T-Shirt Front",
+      width: 1080,
+      height: 1080,
+    },
+    images: [
+      {
+        url: "https://demo.vercel.store/_next/image?url=https%3A%2F%2Fcdn.shopify.com%2Fs%2Ffiles%2F1%2F0754%2F3727%2F7491%2Ffiles%2Ft-shirt-1.png&w=1080&q=75",
+        altText: "Geometric Circles White",
+        width: 1080,
+        height: 1080,
+      },
+      {
+        url: "https://demo.vercel.store/_next/image?url=https%3A%2F%2Fcdn.shopify.com%2Fs%2Ffiles%2F1%2F0754%2F3727%2F7491%2Ffiles%2Ft-shirt-2.png&w=1080&q=75",
+        altText: "Geometric Circles Black",
+        width: 1080,
+        height: 1080,
+      }
+    ],
+    variants: [
+      {
+        id: "v1",
+        title: "White / M",
+        availableForSale: true,
+        selectedOptions: [{ name: "Color", value: "White" }, { name: "Size", value: "M" }],
+        price: { amount: "115000", currencyCode: "COP" },
+      },
+      {
+        id: "v2",
+        title: "Black / M",
+        availableForSale: true,
+        selectedOptions: [{ name: "Color", value: "Black" }, { name: "Size", value: "M" }],
+        price: { amount: "115000", currencyCode: "COP" },
+      }
+    ],
+    tags: ["novedad", "famosos"],
+    seo: { title: "Camiseta Geometric Circles", description: "Ropa deportiva premium en Colombia" },
+    updatedAt: "2026-02-18T00:00:00Z",
+  },
+  {
+    id: "2",
+    handle: "acme-drawstring-bag",
+    availableForSale: true,
+    title: "Tula Sport Drawstring",
+    description: "La bolsa perfecta para llevar tus implementos de gimnasio.",
+    descriptionHtml: "<p>Ligera, duradera y elegante. El diseño minimalista permite llevar lo esencial sin peso extra.</p>",
+    options: [{ id: "opt-bag-color", name: "Color", values: ["Black", "White"] }],
+    priceRange: {
+      maxVariantPrice: { amount: "55000", currencyCode: "COP" },
+      minVariantPrice: { amount: "55000", currencyCode: "COP" },
+    },
+    featuredImage: {
+      url: "https://demo.vercel.store/_next/image?url=https%3A%2F%2Fcdn.shopify.com%2Fs%2Ffiles%2F1%2F0754%2F3727%2F7491%2Ffiles%2Fbag-1-dark.png&w=1080&q=75",
+      altText: "Drawstring Bag Dark",
+      width: 1080,
+      height: 1080,
+    },
+    images: [
+      {
+        url: "https://demo.vercel.store/_next/image?url=https%3A%2F%2Fcdn.shopify.com%2Fs%2Ffiles%2F1%2F0754%2F3727%2F7491%2Ffiles%2Fbag-1-dark.png&w=1080&q=75",
+        altText: "Drawstring Bag Dark",
+        width: 1080,
+        height: 1080,
+      },
+      {
+        url: "https://demo.vercel.store/_next/image?url=https%3A%2F%2Fcdn.shopify.com%2Fs%2Ffiles%2F1%2F0754%2F3727%2F7491%2Ffiles%2Fbag-1-light.png&w=1080&q=75",
+        altText: "Drawstring Bag Light",
+        width: 1080,
+        height: 1080,
+      }
+    ],
+    variants: [
+      {
+        id: "v3",
+        title: "Black",
+        availableForSale: true,
+        selectedOptions: [{ name: "Color", value: "Black" }],
+        price: { amount: "55000", currencyCode: "COP" },
+      }
+    ],
+    tags: ["accesorios"],
+    seo: { title: "Tula Sport Drawstring", description: "Accesorios para deportistas" },
+    updatedAt: "2026-02-18T00:00:00Z",
+  },
+  {
+    id: "3",
+    handle: "acme-cup",
+    availableForSale: true,
+    title: "Mug Térmico Sport Shop",
+    description: "Mantiene tus bebidas calientes o frías mientras viajas al entrenamiento.",
+    descriptionHtml: "<p>Acero inoxidable de doble pared. 12oz de capacidad para tu café o hidratación.</p>",
+    options: [{ id: "opt-cup-color", name: "Color", values: ["Black", "White"] }],
+    priceRange: {
+      maxVariantPrice: { amount: "45000", currencyCode: "COP" },
+      minVariantPrice: { amount: "45000", currencyCode: "COP" },
+    },
+    featuredImage: {
+      url: "https://demo.vercel.store/_next/image?url=https%3A%2F%2Fcdn.shopify.com%2Fs%2Ffiles%2F1%2F0754%2F3727%2F7491%2Ffiles%2Fcup-black.png&w=1080&q=75",
+      altText: "Mug Black",
+      width: 1080,
+      height: 1080,
+    },
+    images: [
+      {
+        url: "https://demo.vercel.store/_next/image?url=https%3A%2F%2Fcdn.shopify.com%2Fs%2Ffiles%2F1%2F0754%2F3727%2F7491%2Ffiles%2Fcup-black.png&w=1080&q=75",
+        altText: "Mug Black",
+        width: 1080,
+        height: 1080,
+      },
+      {
+        url: "https://demo.vercel.store/_next/image?url=https%3A%2F%2Fcdn.shopify.com%2Fs%2Ffiles%2F1%2F0754%2F3727%2F7491%2Ffiles%2Fcup-white.png&w=1080&q=75",
+        altText: "Mug White",
+        width: 1080,
+        height: 1080,
+      }
+    ],
+    variants: [
+      {
+        id: "v4",
+        title: "Black",
+        availableForSale: true,
+        selectedOptions: [{ name: "Color", value: "Black" }],
+        price: { amount: "45000", currencyCode: "COP" },
+      }
+    ],
+    tags: ["lifestyle"],
+    seo: { title: "Mug Térmico Sport Shop", description: "Hidratación para deportistas" },
+    updatedAt: "2026-02-18T00:00:00Z",
+  }
+];
 }
 
 // This is called from `app/api/revalidate.ts` so providers can control revalidation logic.
